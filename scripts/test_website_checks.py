@@ -187,7 +187,8 @@ class AstraScopeTest(unittest.TestCase):
         (self.repo / ".htaccess").touch()
         event = self.merge_pr(base)
         with patch("check_astra_scope.BOOTSTRAP", (22, 1, 33, base)):
-            self.assertEqual(check_scope(self.repo, event), [".htaccess"])
+            with patch.dict(os.environ, {"GITHUB_ACTIONS": "false"}), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(check_scope(self.repo, event), [".htaccess"])
             with patch.dict(event, {"number": 2}):
                 with self.assertRaisesRegex(ValueError, "No validated Astra task"):
                     check_scope(self.repo, event)
