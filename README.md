@@ -63,19 +63,22 @@ parent of GitHub's synthetic PR merge commit. Both merge parents must match
 the event's base and head SHAs. If the run reports a mismatch, update the PR
 against `main` and trigger a fresh PR run. CI diffs the verified base parent
 against the merge result, including additions, deletions, and both paths of
-a rename. The lists contain exact repository-relative paths. Changes to
-`.htaccess`, `robots.txt`, `sitemap.xml`, `AGENTS.md`, or anything under
-`.github/` or `scripts/` must appear in **both** lists. Review the Astra
-record before adding it to the manifest. CI does not independently verify
+a rename. The lists contain exact repository-relative paths. The following paths must appear in **both** lists:
+
+- Root `robots.txt`, `sitemap.xml`, and `AGENTS.md`, plus anything under root
+  `.github/` or `scripts/`.
+- `.htaccess` and `.user.ini` at any depth, and files with a PHP or CGI handler
+  extension at any depth. The gate detects `.php`, `.php0` through `.php9`,
+  `.phtml`, `.phar`, `.cgi`, and `.fcgi`, ignoring case and checking each
+  extension in names such as `script.php.jpg`. Approval still requires the
+  exact path with its original spelling.
+
+Review the Astra record before adding it to the manifest. CI does not independently verify
 Astra's approval.
 
 ### Human setup exception
 
-PR #1 has a one-time bootstrap approval tied to GitHub's numeric repository,
-PR, and author IDs, the original base commit, and an exact CI-only file list.
-It honors the human request to set up CI before an Astra manifest exists.
-
-For future human-initiated setup or approval-manifest maintenance, a repository
+For human-initiated setup or approval-manifest maintenance, a repository
 administrator can create or update the Actions repository variable
 `ASTRA_HUMAN_SETUP_APPROVALS` after reviewing the proposed files. It is a JSON
 object keyed by PR number. Each record requires the numeric GitHub `author_id`,
@@ -93,8 +96,11 @@ do not have PR approval context.
 ## GitHub repository settings
 
 The workflow pins actions to commit SHAs, uses read-only source access, and
-runs the base branch's scope checker once it exists there. CODEOWNERS lists
-the repository owner for all protected paths. These controls still depend on
+runs the base commit's Astra checker on PRs using Python isolated mode
+(`-I`) to exclude local and user site imports and ignore `PYTHON*` environment
+variables. CODEOWNERS lists the repository owner for the protected paths
+using case-sensitive patterns. The Astra checker also catches mixed-case
+server filenames that GitHub's patterns can miss. These controls still depend on
 GitHub enforcing review because a PR can edit its own workflow, and push or
 manual runs cannot enforce PR approval.
 

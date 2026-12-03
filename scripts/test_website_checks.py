@@ -3,6 +3,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -181,17 +182,53 @@ class AstraScopeTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must match"):
             check_scope(self.repo, event, json.dumps(stale))
 
-    def test_bootstrap_identity_and_file_scope(self):
+    def test_server_files_at_any_depth_require_explicit_approval(self):
+        paths = {
+            "nested/deep/.htaccess", "nested/.HTACCESS", ".user.ini", "nested/.USER.INI",
+            "index.php", "nested/index.PHP8", "nested/script.php.jpg", "nested/page.phtml",
+            "nested/tool.phar", "nested/tool.CGI", "nested/tool.fcgi",
+        }
+        approved = {"nested/deep/.htaccess", "nested/tool.CGI"}
+        ordinary = {"nested/php.html", "nested/file.phpish", "nested/my.htaccess"}
+        self.task(*(paths | ordinary), approved=sorted(approved))
+        self.commit()
+        base = self.start_pr()
+        for name in paths | ordinary:
+            path = self.repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        self.assertEqual(check_scope(self.repo, self.merge_pr(base)), sorted(paths - approved))
+
+    def test_renaming_sensitive_file_requires_approval_for_original_path(self):
+        old = self.repo / "nested" / ".htaccess"
+        old.parent.mkdir()
+        old.touch()
+        self.task("nested/.htaccess", "renamed.txt")
+        self.commit()
+        base = self.start_pr()
+        old.rename(self.repo / "renamed.txt")
+        self.assertEqual(check_scope(self.repo, self.merge_pr(base)), ["nested/.htaccess"])
+
+    def test_pr_one_has_no_bootstrap_exception(self):
         base = self.start_pr()
         (self.repo / "README.md").touch()
-        (self.repo / ".htaccess").touch()
         event = self.merge_pr(base)
-        with patch("check_astra_scope.BOOTSTRAP", (22, 1, 33, base)):
-            with patch.dict(os.environ, {"GITHUB_ACTIONS": "false"}), contextlib.redirect_stderr(io.StringIO()):
-                self.assertEqual(check_scope(self.repo, event), [".htaccess"])
-            with patch.dict(event, {"number": 2}):
-                with self.assertRaisesRegex(ValueError, "No validated Astra task"):
-                    check_scope(self.repo, event)
+        with self.assertRaisesRegex(ValueError, "No validated Astra task"):
+            check_scope(self.repo, event)
+
+    def test_isolated_checker_ignores_local_imports_and_pythonpath(self):
+        (self.repo / "json.py").write_text("raise RuntimeError('shadowed standard library')")
+        script = Path(__file__).with_name("check_astra_scope.py")
+        checker = self.repo / script.name
+        checker.write_bytes(script.read_bytes())
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", checker],
+            cwd=self.repo,
+            env={**os.environ, "PYTHONPATH": str(self.repo), "GITHUB_EVENT_NAME": "push",
+                 "GITHUB_ACTIONS": "true"},
+            capture_output=True, text=True, check=True,
+        )
+        self.assertIn("::warning title=Astra file scope::PR file scope check skipped", result.stdout)
 
     def test_outdated_branch_is_scoped_against_current_merge_base_parent(self):
         old = self.git("rev-parse", "HEAD")

@@ -8,14 +8,10 @@ import sys
 from pathlib import Path, PurePosixPath
 
 MANIFEST = ".github/astra-tasks.json"
-PROTECTED_FILES = {".htaccess", "robots.txt", "sitemap.xml", "AGENTS.md"}
+PROTECTED_FILES = {"robots.txt", "sitemap.xml", "AGENTS.md"}
 PROTECTED_DIRECTORIES = {".github", "scripts"}
-# User-authorized initial CI setup, tied to GitHub's PR identity and original base.
-BOOTSTRAP = (1481504989, 1, 357599534, "5c481011b7479024a6b1708d85ca967dbd641089")
-BOOTSTRAP_FILES = {
-    ".github/CODEOWNERS", ".github/workflows/website-ci.yml", "README.md",
-    "scripts/check_astra_scope.py", "scripts/check_website.py", "scripts/test_website_checks.py",
-}
+SERVER_CONFIG_NAMES = {".htaccess", ".user.ini"}
+SERVER_HANDLER_EXTENSION = re.compile(r"php[0-9]?|phtml|phar|cgi|fcgi")
 
 
 def git(repo, *args):
@@ -30,7 +26,12 @@ def exact_path(value):
 
 
 def protected(path):
-    return path in PROTECTED_FILES or path.split("/", 1)[0] in PROTECTED_DIRECTORIES
+    filename = path.rsplit("/", 1)[-1].lower()
+    # Apache can use a handler extension even when another extension follows it.
+    extensions = filename.split(".")[1:]
+    return (path in PROTECTED_FILES or path.split("/", 1)[0] in PROTECTED_DIRECTORIES
+            or filename in SERVER_CONFIG_NAMES
+            or any(SERVER_HANDLER_EXTENSION.fullmatch(extension) for extension in extensions))
 
 
 def unique_keys(pairs):
@@ -101,11 +102,6 @@ def check_scope(repo, event, setup_approvals=""):
         text_field(task, "task_id")
         allowed = approval_paths(task, "allowed_files")
         approved_protected = approval_paths(task, "approved_protected_files", [])
-    elif ((repository, number, author, base) == BOOTSTRAP and
-          (pr["head"].get("repo") or {}).get("id") == repository):
-        allowed = BOOTSTRAP_FILES
-        approved_protected = BOOTSTRAP_FILES
-        warn("Astra task requirement skipped for the explicitly authorized initial CI setup PR. File scope is still enforced.")
     else:
         setup = record_for(setup_approvals, number) if setup_approvals else None
         if setup is None:
