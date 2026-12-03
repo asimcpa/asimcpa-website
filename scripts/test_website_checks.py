@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from check_astra_scope import MANIFEST, check_scope
+from check_astra_scope import MANIFEST, check_scope, main as check_scope_main
 from check_website import Page, check_script, warn_truncated_script
 
 
@@ -86,41 +86,141 @@ class AstraScopeTest(unittest.TestCase):
         self.git("commit", "-qm", "Test fixture")
         return self.git("rev-parse", "HEAD")
 
-    def record(self, allowed, number="1"):
+    def manifest(self, records):
         path = self.repo / MANIFEST
         path.parent.mkdir(exist_ok=True)
-        path.write_text(json.dumps({number: {"task_id": "test", "allowed_files": allowed}}))
+        path.write_text(json.dumps(records))
 
-    def test_missing_base_manifest_allows_bootstrap(self):
+    def task(self, *paths, approved=()):
+        self.manifest({"1": {
+            "task_id": "ASTRA-1", "allowed_files": paths, "approved_protected_files": approved,
+        }})
+
+    def start_pr(self):
         base = self.git("rev-parse", "HEAD")
-        self.record(["old.html"])
-        self.commit()
-        self.assertEqual(check_scope(self.repo, base, 1), [])
+        self.git("checkout", "-qb", "task")
+        return base
+
+    def merge_pr(self, base):
+        head = self.commit()
+        self.git("checkout", "-q", "--detach", base)
+        self.git("merge", "--no-ff", "--no-edit", head)
+        return {"number": 1, "pull_request": {
+            "user": {"id": 33, "type": "User"},
+            "base": {"sha": base, "repo": {"id": 22}},
+            "head": {"sha": head, "repo": {"id": 22}, "ref": "ci/website-checks"},
+        }}
+
+    def setup_approval(self, event, *paths, approved=()):
+        return json.dumps({"1": {
+            "author_id": 33, "head_sha": event["pull_request"]["head"]["sha"],
+            "reason": "Initialize CI", "allowed_files": paths, "approved_protected_files": approved,
+        }})
+
+    def test_missing_approval_rejects_spoofed_branch_and_pr_side_manifest(self):
+        base = self.start_pr()
+        self.task("old.html", MANIFEST, approved=(MANIFEST,))
+        event = self.merge_pr(base)
+        with self.assertRaisesRegex(ValueError, "No validated Astra task"):
+            check_scope(self.repo, event)
 
     def test_unrelated_task_does_not_apply(self):
-        self.record([], number="2")
-        base = self.commit()
-        (self.repo / "old.html").unlink()
+        self.manifest({"2": {"task_id": "ASTRA-2", "allowed_files": ["old.html"]}})
         self.commit()
-        self.assertEqual(check_scope(self.repo, base, 1), [])
+        base = self.start_pr()
+        (self.repo / "old.html").unlink()
+        with self.assertRaisesRegex(ValueError, "No validated Astra task"):
+            check_scope(self.repo, self.merge_pr(base))
 
     def test_rename_checks_both_paths_and_base_policy_wins(self):
-        self.record(["new.html"])
-        base = self.commit()
+        self.task("new.html")
+        self.commit()
+        base = self.start_pr()
         (self.repo / "old.html").rename(self.repo / "new.html")
-        self.record(["old.html", "new.html", MANIFEST])
-        self.commit()
-        self.assertEqual(check_scope(self.repo, base, 1), [MANIFEST, "old.html"])
+        self.task("old.html", "new.html", MANIFEST, approved=(MANIFEST,))
+        self.assertEqual(check_scope(self.repo, self.merge_pr(base)), [MANIFEST, "old.html"])
 
-    def test_exact_allowed_path_passes(self):
-        self.record(["file with spaces.html"])
-        base = self.commit()
-        (self.repo / "file with spaces.html").touch()
+    def test_protected_paths_need_separate_approval(self):
+        paths = {".htaccess", "robots.txt", "sitemap.xml", "AGENTS.md",
+                 ".github/workflows/website-ci.yml", "scripts/check_astra_scope.py"}
+        self.task(*paths, "scripts-examples.txt", approved=("robots.txt",))
         self.commit()
-        self.assertEqual(check_scope(self.repo, base, 1), [])
+        base = self.start_pr()
+        for path in paths | {"scripts-examples.txt"}:
+            target = self.repo / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.touch()
+        self.assertEqual(check_scope(self.repo, self.merge_pr(base)), sorted(paths - {"robots.txt"}))
 
     def test_invalid_validated_task_fails(self):
-        self.record(["../old.html"])
+        self.task("../old.html")
+        self.commit()
+        base = self.start_pr()
+        (self.repo / "old.html").unlink()
+        with self.assertRaisesRegex(ValueError, "exact repository-relative paths"):
+            check_scope(self.repo, self.merge_pr(base))
+
+    def test_setup_exception_is_exact_and_requires_protected_approval(self):
+        base = self.start_pr()
+        (self.repo / "robots.txt").touch()
+        event = self.merge_pr(base)
+        output = io.StringIO()
+        with patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}), contextlib.redirect_stdout(output):
+            self.assertEqual(check_scope(self.repo, event, self.setup_approval(event, "robots.txt")), ["robots.txt"])
+            self.assertEqual(check_scope(self.repo, event,
+                                        self.setup_approval(event, "robots.txt", approved=("robots.txt",))), [])
+        self.assertIn("::warning title=Astra file scope::", output.getvalue())
+        approval = self.setup_approval(event, "robots.txt")
+        for key, field, value in (("user", "id", 44), ("user", "type", "Bot"),
+                                  ("head", "repo", {"id": 44})):
+            with self.subTest(field=field), patch.dict(event["pull_request"][key], {field: value}):
+                with self.assertRaisesRegex(ValueError, "must match"):
+                    check_scope(self.repo, event, approval)
+        stale = json.loads(approval)
+        stale["1"]["head_sha"] = base
+        with self.assertRaisesRegex(ValueError, "must match"):
+            check_scope(self.repo, event, json.dumps(stale))
+
+    def test_bootstrap_identity_and_file_scope(self):
+        base = self.start_pr()
+        (self.repo / "README.md").touch()
+        (self.repo / ".htaccess").touch()
+        event = self.merge_pr(base)
+        with patch("check_astra_scope.BOOTSTRAP", (22, 1, 33, base)):
+            self.assertEqual(check_scope(self.repo, event), [".htaccess"])
+            with patch.dict(event, {"number": 2}):
+                with self.assertRaisesRegex(ValueError, "No validated Astra task"):
+                    check_scope(self.repo, event)
+
+    def test_outdated_branch_is_scoped_against_current_merge_base_parent(self):
+        old = self.git("rev-parse", "HEAD")
+        self.task("file with spaces.html")
         base = self.commit()
-        with self.assertRaisesRegex(ValueError, "exact paths"):
-            check_scope(self.repo, base, 1)
+        self.git("checkout", "-qb", "task", old)
+        (self.repo / "file with spaces.html").touch()
+        event = self.merge_pr(base)
+        self.assertEqual(check_scope(self.repo, event), [])
+        with patch.dict(event["pull_request"]["base"], {"sha": old}):
+            with self.assertRaisesRegex(ValueError, "event base and head"):
+                check_scope(self.repo, event)
+        self.git("checkout", "-q", "--detach", event["pull_request"]["head"]["sha"])
+        with self.assertRaisesRegex(ValueError, "event base and head"):
+            check_scope(self.repo, event)
+
+    def test_duplicate_approval_keys_fail(self):
+        path = self.repo / MANIFEST
+        path.parent.mkdir()
+        path.write_text('{"1": {}, "1": {"task_id": "forged", "allowed_files": ["old.html"]}}')
+        self.commit()
+        base = self.start_pr()
+        (self.repo / "old.html").unlink()
+        with self.assertRaisesRegex(ValueError, "duplicate approval key"):
+            check_scope(self.repo, self.merge_pr(base))
+
+    def test_non_pr_scope_skips_are_annotated(self):
+        for event in ("push", "workflow_dispatch"):
+            output = io.StringIO()
+            with patch.dict(os.environ, {"GITHUB_EVENT_NAME": event, "GITHUB_ACTIONS": "true"}):
+                with contextlib.redirect_stdout(output):
+                    self.assertEqual(check_scope_main(), 0)
+            self.assertIn("::warning title=Astra file scope::PR file scope check skipped", output.getvalue())

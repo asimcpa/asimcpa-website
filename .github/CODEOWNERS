@@ -2,3 +2,6 @@
 /.github/ @asimcpa
 /scripts/ @asimcpa
 /AGENTS.md @asimcpa
+/.htaccess @asimcpa
+/robots.txt @asimcpa
+/sitemap.xml @asimcpa
