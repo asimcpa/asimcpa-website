@@ -10,8 +10,8 @@ from pathlib import Path, PurePosixPath
 MANIFEST = ".github/astra-tasks.json"
 PROTECTED_FILES = {"robots.txt", "sitemap.xml", "AGENTS.md"}
 PROTECTED_DIRECTORIES = {".github", "scripts"}
-SERVER_CONFIG_NAMES = {".htaccess", ".user.ini"}
-SERVER_HANDLER_EXTENSION = re.compile(r"php[0-9]?|phtml|phar|cgi|fcgi")
+SERVER_CONFIG_NAMES = {".htaccess", ".htpasswd", ".user.ini", "php.ini"}
+SERVER_HANDLER_EXTENSION = re.compile(r"php[0-9]?|pht|phtml|phar|cgi|fcgi|pl|plx|ppl|perl|shtml")
 
 
 def git(repo, *args):
@@ -26,12 +26,25 @@ def exact_path(value):
 
 
 def protected(path):
-    filename = path.rsplit("/", 1)[-1].lower()
+    *directories, filename = path.lower().split("/")
     # Apache can use a handler extension even when another extension follows it.
     extensions = filename.split(".")[1:]
     return (path in PROTECTED_FILES or path.split("/", 1)[0] in PROTECTED_DIRECTORIES
-            or filename in SERVER_CONFIG_NAMES
+            or "cgi-bin" in directories or filename in SERVER_CONFIG_NAMES
             or any(SERVER_HANDLER_EXTENSION.fullmatch(extension) for extension in extensions))
+
+
+def reject_unsupported_tree_modes(repo, commit):
+    unsupported = []
+    for entry in git(repo, "ls-tree", "-r", "-z", commit).split(b"\0"):
+        if not entry:
+            continue
+        metadata, path = entry.split(b"\t", 1)
+        mode = metadata.split(b" ", 1)[0]
+        if mode in {b"120000", b"160000"}:
+            unsupported.append(f"{os.fsdecode(path)!r} (mode {mode.decode()})")
+    if unsupported:
+        raise ValueError("Git symlinks and submodules are forbidden: " + ", ".join(unsupported))
 
 
 def unique_keys(pairs):
@@ -94,6 +107,8 @@ def check_scope(repo, event, setup_approvals=""):
     if merge[1:] != [base, head]:
         raise ValueError("checkout must be the GitHub PR merge commit with the event base and head as parents")
 
+    reject_unsupported_tree_modes(repo, merge[0])
+
     task = None
     if git(repo, "ls-tree", base, "--", MANIFEST):
         task = record_for(git(repo, "show", f"{base}:{MANIFEST}"), number)
@@ -127,6 +142,7 @@ def main():
     try:
         event_name = os.environ["GITHUB_EVENT_NAME"]
         if event_name in {"push", "workflow_dispatch"}:
+            reject_unsupported_tree_modes(Path.cwd(), "HEAD")
             warn("PR file scope check skipped because this event has no pull request approval context.")
             return 0
         if event_name != "pull_request":

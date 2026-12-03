@@ -102,8 +102,9 @@ class AstraScopeTest(unittest.TestCase):
         self.git("checkout", "-qb", "task")
         return base
 
-    def merge_pr(self, base):
-        head = self.commit()
+    def merge_pr(self, base, *, head=None):
+        if head is None:
+            head = self.commit()
         self.git("checkout", "-q", "--detach", base)
         self.git("merge", "--no-ff", "--no-edit", head)
         return {"number": 1, "pull_request": {
@@ -198,6 +199,63 @@ class AstraScopeTest(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()
         self.assertEqual(check_scope(self.repo, self.merge_pr(base)), sorted(paths - approved))
+
+    def test_perl_cgi_and_other_server_paths_require_protected_approval(self):
+        paths = {
+            "script.pl", "nested/script.PLX.txt", "nested/script.ppl", "script.perl",
+            "cgi-bin/no-extension", "nested/deep/cgi-bin/run.py", "nested/CGI-BIN/readme.txt",
+            "nested/php.ini", "nested/.HTPASSWD", "nested/handler.PHT", "nested/error.shtml",
+        }
+        ordinary = {"nested/my-cgi-bin/script.py", "cgi-bin.txt", "nested/script.plain"}
+        approved = ("nested/deep/cgi-bin/run.py",)
+        self.task(*(paths | ordinary), approved=approved)
+        self.commit()
+        base = self.start_pr()
+        for name in paths | ordinary:
+            path = self.repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        self.assertEqual(check_scope(self.repo, self.merge_pr(base)), sorted(paths - set(approved)))
+
+    def test_git_symlink_rejected_even_with_astra_approval(self):
+        self.task("old.html", approved=("old.html",))
+        self.commit()
+        base = self.start_pr()
+        target = self.repo / "old.html"
+        target.unlink()
+        target.symlink_to("missing.html")
+        with self.assertRaisesRegex(ValueError, r"'old.html' \(mode 120000\)"):
+            check_scope(self.repo, self.merge_pr(base))
+
+    def test_gitlink_rejected_even_with_setup_approval(self):
+        base = self.start_pr()
+        path = "vendor/dependency"
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{base},{path}")
+        self.git("commit", "-qm", "Add gitlink fixture")
+        event = self.merge_pr(base, head=self.git("rev-parse", "HEAD"))
+        setup = self.setup_approval(event, path, approved=(path,))
+        with self.assertRaisesRegex(ValueError, r"'vendor/dependency' \(mode 160000\)"):
+            check_scope(self.repo, event, setup)
+
+    def test_deleting_a_symlink_is_allowed(self):
+        self.task("link")
+        (self.repo / "link").symlink_to("old.html")
+        self.commit()
+        base = self.start_pr()
+        (self.repo / "link").unlink()
+        self.assertEqual(check_scope(self.repo, self.merge_pr(base)), [])
+
+    def test_manual_run_rejects_a_committed_symlink(self):
+        (self.repo / "link").symlink_to("old.html")
+        self.commit()
+        checker = Path(__file__).with_name("check_astra_scope.py").resolve()
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", checker], cwd=self.repo,
+            env={**os.environ, "GITHUB_EVENT_NAME": "workflow_dispatch"},
+            capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("'link' (mode 120000)", result.stderr)
 
     def test_renaming_sensitive_file_requires_approval_for_original_path(self):
         old = self.repo / "nested" / ".htaccess"
