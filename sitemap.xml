@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  
+  <!-- Homepage -->
+  <url>
+    <loc>https://asimcpa.com/</loc>
+    <lastmod>2026-03-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+  </url>
+  
+  <!-- Services Main Page -->
+  <url>
+    <loc>https://asimcpa.com/services.html</loc>
+    <lastmod>2026-03-20</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.9</priority>
+  </url>
+
+  <!-- Individual Service Pages -->
+
+  <!-- Personal Tax Returns (T1) -->
+  <url>
+    <loc>https://asimcpa.com/services/personal-tax-mississauga.html</loc>
+    <lastmod>2026-03-20</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.9</priority>
+  </url>
+
+  <!-- Corporate Tax Returns (T2) -->
+  <url>
+    <loc>https://asimcpa.com/services/corporate-tax-mississauga.html</loc>
+    <lastmod>2026-03-20</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.9</priority>
+  </url>
+
+  <!-- Bookkeeping Services -->
+  <url>
+    <loc>https://asimcpa.com/services/bookkeeping-mississauga.html</loc>
+    <lastmod>2026-03-20</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+
+  <!-- Payroll Services -->
+  <url>
+    <loc>https://asimcpa.com/services/payroll-services-mississauga.html</loc>
+    <lastmod>2026-03-20</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+
+  <!-- GST/HST Filing -->
+  <url>
+    <loc>https://asimcpa.com/services/gst-hst-filing-mississauga.html</loc>
+    <lastmod>2026-03-20</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+
+  <!-- Financial Statements -->
+  <url>
+    <loc>https://asimcpa.com/services/financial-statements-mississauga.html</loc>
+    <lastmod>2026-03-20</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+
+  <!-- WSIB Returns -->
+  <url>
+    <loc>https://asimcpa.com/services/wsib-returns-mississauga.html</loc>
+    <lastmod>2026-03-20</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+
+  <!-- CRA Audit Assistance -->
+  <url>
+    <loc>https://asimcpa.com/services/cra-audit-assistance-mississauga.html</loc>
+    <lastmod>2026-03-20</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+
+  <!-- Resources Main Page -->
+  <url>
+    <loc>https://asimcpa.com/resources/</loc>
+    <lastmod>2026-03-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+
+  <!-- Resources Articles -->
+
+  <!-- Important Tax Deadlines 2026 -->
+  <url>
+    <loc>https://asimcpa.com/resources/tax-deadlines-2026.html</loc>
+    <lastmod>2026-02-09</lastmod>
+    <changefreq>yearly</changefreq>
+    <priority>0.6</priority>
+  </url>
+
+  <!-- How to Prepare for Tax Season Checklist -->
+  <url>
+    <loc>https://asimcpa.com/resources/tax-season-checklist.html</loc>
+    <lastmod>2026-02-09</lastmod>
+    <changefreq>yearly</changefreq>
+    <priority>0.6</priority>
+  </url>
+
+  <!-- Tax Planning Strategies for Doctors -->
+  <url>
+    <loc>https://asimcpa.com/resources/tax-tips-for-doctors.html</loc>
+    <lastmod>2026-02-09</lastmod>
+    <changefreq>yearly</changefreq>
+    <priority>0.6</priority>
+  </url>
+
+  <!-- T2 Corporate Tax Filing Guide -->
+  <url>
+    <loc>https://asimcpa.com/resources/t2-corporate-tax-filing-guide.html</loc>
+    <lastmod>2026-03-20</lastmod>
+    <changefreq>yearly</changefreq>
+    <priority>0.6</priority>
+  </url>
+
+  <!-- Contact Page -->
+  <url>
+    <loc>https://asimcpa.com/contact.html</loc>
+    <lastmod>2026-03-20</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.7</priority>
+  </url>
+
+  <!-- Privacy Policy Page -->
+  <url>
+    <loc>https://asimcpa.com/privacy.html</loc>
+    <lastmod>2026-02-05</lastmod>
+    <changefreq>yearly</changefreq>
+    <priority>0.3</priority>
+  </url>
+
+</urlset>

@@ -1,0 +1,5 @@
+RewriteEngine On
+
+# Redirect any www (http or https) to non-www HTTPS
+RewriteCond %{HTTP_HOST} ^www\.asimcpa\.com$ [NC]
+RewriteRule ^ https://asimcpa.com%{REQUEST_URI} [R=301,L]

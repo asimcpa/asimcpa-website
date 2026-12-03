@@ -1,0 +1,16 @@
+# robots.txt for asimcpa.com
+
+# Allow all search engines to crawl everything
+User-agent: *
+Allow: /
+
+# Block access to specific directories (if needed)
+# Disallow: /admin/
+# Disallow: /private/
+
+# Prevent indexing of CSS and JS files (optional - generally not needed)
+# Disallow: /*.css$
+# Disallow: /*.js$
+
+# Sitemap location
+Sitemap: https://asimcpa.com/sitemap.xml
