@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -13,6 +14,14 @@ ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "https://asimcpa.com"
 HOSTS = {"asimcpa.com", "www.asimcpa.com"}
 HTML_SUFFIXES = {".html", ".shtml"}
+VOID_TAGS = set("area base br col embed hr img input link meta param source track wbr".split())
+FOREIGN_ROOTS = {"svg", "math"}
+HTML_IN_FOREIGN = {"foreignobject", "desc", "title", "annotation-xml", "mi", "mo", "mn", "ms", "mtext"}
+FOREIGN_HTML_BREAKOUT = set(
+    "b big blockquote body br center code dd div dl dt em embed h1 h2 h3 h4 h5 h6 "
+    "head hr i img li listing menu meta nobr ol p pre ruby s small span strong strike "
+    "sub sup table tt u ul var".split()
+)
 CSS_REFERENCES = re.compile(
     r"""url\(\s*(?:"([^"]*)"|'([^']*)'|([^\s)"']+))\s*\)|@import\s+["']([^"']+)["']""",
     re.IGNORECASE,
@@ -35,6 +44,8 @@ class Page(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.in_head = False
         self.block = None
+        self.foreign = []
+        self.errors = []
         self.ids = set()
         self.references = []
         self.descriptions = []
@@ -47,8 +58,11 @@ class Page(HTMLParser):
         self.close()
 
     def handle_starttag(self, tag, attrs):
+        self.leave_foreign_for_html(tag, attrs)
         attrs = {name: value or "" for name, value in attrs}
         line, _ = self.getpos()
+        if tag in FOREIGN_ROOTS or (self.in_foreign_namespace() and tag in HTML_IN_FOREIGN):
+            self.foreign.append(tag)
         if tag == "head":
             self.in_head = True
         if "id" in attrs:
@@ -70,11 +84,26 @@ class Page(HTMLParser):
         for name, value in attrs.items():
             if name.startswith("on"):
                 self.scripts.append((line, "handler", value))
-        if tag in {"script", "style"} or (tag == "title" and self.in_head):
+        if tag in {"script", "style"} or (tag == "title" and self.in_head and not self.foreign):
             kind = attrs.get("type", "").split(";", 1)[0].strip().lower()
             self.block = (tag, line, kind, "src" in attrs, [])
 
+    def in_foreign_namespace(self):
+        return self.foreign and self.foreign[-1] in FOREIGN_ROOTS
+
+    def leave_foreign_for_html(self, tag, attrs):
+        if tag in FOREIGN_HTML_BREAKOUT or (
+            tag == "font" and any(name in {"color", "face", "size"} for name, _ in attrs)
+        ):
+            while self.in_foreign_namespace():
+                self.foreign.pop()
+
     def handle_startendtag(self, tag, attrs):
+        self.leave_foreign_for_html(tag, attrs)
+        if tag not in VOID_TAGS and tag not in FOREIGN_ROOTS and not self.in_foreign_namespace():
+            line, _ = self.getpos()
+            self.errors.append((line, f"invalid self-closing <{tag}> in HTML"))
+            return
         self.handle_starttag(tag, attrs)
         self.handle_endtag(tag)
 
@@ -83,6 +112,8 @@ class Page(HTMLParser):
             self.block[-1].append(data)
 
     def handle_endtag(self, tag):
+        if self.foreign and self.foreign[-1] == tag:
+            self.foreign.pop()
         if tag == "head":
             self.in_head = False
         if self.block and self.block[0] == tag:
@@ -146,14 +177,24 @@ def check_script(kind, source):
         except ValueError as error:
             return f"invalid JSON-LD: {error}"
         return None
-    if kind == "handler":
-        source = f"function handler(event) {{\n{source}\n}}"
-    mode = "module" if kind == "module" else "commonjs"
-    result = subprocess.run(
-        ["node", "--check", f"--input-type={mode}"],
-        input=source, capture_output=True, text=True,
-    )
+    if kind in {"module", "commonjs"}:
+        command = ["node", "--check", f"--input-type={kind}"]
+    else:
+        # vm.Script parses the classic Script grammar without Node's CommonJS wrapper.
+        # compileFunction models an event handler body and permits return there.
+        parser = "vm.compileFunction(source, ['event'])" if kind == "handler" else "new vm.Script(source)"
+        command = ["node", "-e", f"const vm = require('node:vm'); "
+                   f"const source = require('node:fs').readFileSync(0, 'utf8'); {parser}"]
+    result = subprocess.run(command, input=source, capture_output=True, text=True)
     return result.stderr.strip() if result.returncode else None
+
+
+def warn_truncated_script(line):
+    message = "Unclosed <script> (existing truncated script)"
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        print(f"::warning file=services.html,line={line},title=Website CI::{message}", flush=True)
+    else:
+        print(f"Warning: services.html:{line}: {message}", file=sys.stderr)
 
 
 def main():
@@ -181,12 +222,13 @@ def main():
                 errors.append(f"{path}:{line}: {error}")
 
     for path, page in pages.items():
+        errors.extend(f"{path}:{line}: {message}" for line, message in page.errors)
         if page.block:
             tag, line, *_ = page.block
             digest = hashlib.sha256(page.unclosed_content.encode()).hexdigest()
             message = f"{path}:{line}: unclosed <{tag}>"
             if path.as_posix() == "services.html" and tag == "script" and digest == SERVICES_SCRIPT_TAIL_SHA256:
-                print(f"Warning: {message} (existing truncated script)", file=sys.stderr)
+                warn_truncated_script(line)
             else:
                 errors.append(message)
         base = page_url(path)
@@ -215,9 +257,9 @@ def main():
             check_references(path, page_url(path), css_references(css))
         elif path.suffix in {".js", ".mjs", ".cjs"}:
             counts["JavaScript snippets/files"] += 1
-            result = subprocess.run(["node", "--check", ROOT / path], capture_output=True, text=True)
-            if result.returncode:
-                errors.append(f"{path}: {result.stderr.strip()}")
+            kind = {".mjs": "module", ".cjs": "commonjs"}.get(path.suffix, "")
+            if error := check_script(kind, (ROOT / path).read_text(encoding="utf-8")):
+                errors.append(f"{path}: {error}")
 
     if not counts["HTML pages"]:
         errors.append("No public HTML pages found")
