@@ -2,6 +2,33 @@
 /.github/ @asimcpa
 /scripts/ @asimcpa
 /AGENTS.md @asimcpa
-/.htaccess @asimcpa
+.htaccess @asimcpa
 /robots.txt @asimcpa
 /sitemap.xml @asimcpa
+.user.ini @asimcpa
+# Match handler extensions at any depth, including multi-extension filenames.
+# php* also covers numbered PHP extensions.
+*.php* @asimcpa
+*.phtml @asimcpa
+*.phtml.* @asimcpa
+*.phar @asimcpa
+*.phar.* @asimcpa
+*.cgi @asimcpa
+*.cgi.* @asimcpa
+*.fcgi @asimcpa
+*.fcgi.* @asimcpa
+.htpasswd @asimcpa
+php.ini @asimcpa
+**/cgi-bin/** @asimcpa
+*.pht @asimcpa
+*.pht.* @asimcpa
+*.pl @asimcpa
+*.pl.* @asimcpa
+*.plx @asimcpa
+*.plx.* @asimcpa
+*.ppl @asimcpa
+*.ppl.* @asimcpa
+*.perl @asimcpa
+*.perl.* @asimcpa
+*.shtml @asimcpa
+*.shtml.* @asimcpa

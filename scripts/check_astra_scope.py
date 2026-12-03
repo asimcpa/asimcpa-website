@@ -8,14 +8,10 @@ import sys
 from pathlib import Path, PurePosixPath
 
 MANIFEST = ".github/astra-tasks.json"
-PROTECTED_FILES = {".htaccess", "robots.txt", "sitemap.xml", "AGENTS.md"}
+PROTECTED_FILES = {"robots.txt", "sitemap.xml", "AGENTS.md"}
 PROTECTED_DIRECTORIES = {".github", "scripts"}
-# User-authorized initial CI setup, tied to GitHub's PR identity and original base.
-BOOTSTRAP = (1481504989, 1, 357599534, "5c481011b7479024a6b1708d85ca967dbd641089")
-BOOTSTRAP_FILES = {
-    ".github/CODEOWNERS", ".github/workflows/website-ci.yml", "README.md",
-    "scripts/check_astra_scope.py", "scripts/check_website.py", "scripts/test_website_checks.py",
-}
+SERVER_CONFIG_NAMES = {".htaccess", ".htpasswd", ".user.ini", "php.ini"}
+SERVER_HANDLER_EXTENSION = re.compile(r"php[0-9]?|pht|phtml|phar|cgi|fcgi|pl|plx|ppl|perl|shtml")
 
 
 def git(repo, *args):
@@ -30,7 +26,25 @@ def exact_path(value):
 
 
 def protected(path):
-    return path in PROTECTED_FILES or path.split("/", 1)[0] in PROTECTED_DIRECTORIES
+    *directories, filename = path.lower().split("/")
+    # Apache can use a handler extension even when another extension follows it.
+    extensions = filename.split(".")[1:]
+    return (path in PROTECTED_FILES or path.split("/", 1)[0] in PROTECTED_DIRECTORIES
+            or "cgi-bin" in directories or filename in SERVER_CONFIG_NAMES
+            or any(SERVER_HANDLER_EXTENSION.fullmatch(extension) for extension in extensions))
+
+
+def reject_unsupported_tree_modes(repo, commit):
+    unsupported = []
+    for entry in git(repo, "ls-tree", "-r", "-z", commit).split(b"\0"):
+        if not entry:
+            continue
+        metadata, path = entry.split(b"\t", 1)
+        mode = metadata.split(b" ", 1)[0]
+        if mode in {b"120000", b"160000"}:
+            unsupported.append(f"{os.fsdecode(path)!r} (mode {mode.decode()})")
+    if unsupported:
+        raise ValueError("Git symlinks and submodules are forbidden: " + ", ".join(unsupported))
 
 
 def unique_keys(pairs):
@@ -93,6 +107,8 @@ def check_scope(repo, event, setup_approvals=""):
     if merge[1:] != [base, head]:
         raise ValueError("checkout must be the GitHub PR merge commit with the event base and head as parents")
 
+    reject_unsupported_tree_modes(repo, merge[0])
+
     task = None
     if git(repo, "ls-tree", base, "--", MANIFEST):
         task = record_for(git(repo, "show", f"{base}:{MANIFEST}"), number)
@@ -101,11 +117,6 @@ def check_scope(repo, event, setup_approvals=""):
         text_field(task, "task_id")
         allowed = approval_paths(task, "allowed_files")
         approved_protected = approval_paths(task, "approved_protected_files", [])
-    elif ((repository, number, author, base) == BOOTSTRAP and
-          (pr["head"].get("repo") or {}).get("id") == repository):
-        allowed = BOOTSTRAP_FILES
-        approved_protected = BOOTSTRAP_FILES
-        warn("Astra task requirement skipped for the explicitly authorized initial CI setup PR. File scope is still enforced.")
     else:
         setup = record_for(setup_approvals, number) if setup_approvals else None
         if setup is None:
@@ -131,6 +142,7 @@ def main():
     try:
         event_name = os.environ["GITHUB_EVENT_NAME"]
         if event_name in {"push", "workflow_dispatch"}:
+            reject_unsupported_tree_modes(Path.cwd(), "HEAD")
             warn("PR file scope check skipped because this event has no pull request approval context.")
             return 0
         if event_name != "pull_request":

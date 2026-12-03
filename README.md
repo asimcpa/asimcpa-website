@@ -63,28 +63,43 @@ parent of GitHub's synthetic PR merge commit. Both merge parents must match
 the event's base and head SHAs. If the run reports a mismatch, update the PR
 against `main` and trigger a fresh PR run. CI diffs the verified base parent
 against the merge result, including additions, deletions, and both paths of
-a rename. The lists contain exact repository-relative paths. Changes to
-`.htaccess`, `robots.txt`, `sitemap.xml`, `AGENTS.md`, or anything under
-`.github/` or `scripts/` must appear in **both** lists. Review the Astra
-record before adding it to the manifest. CI does not independently verify
-Astra's approval.
+a rename. The lists contain exact repository-relative paths. The following
+paths must appear in **both** lists:
+
+- Root `robots.txt`, `sitemap.xml`, and `AGENTS.md`, plus anything under root
+  `.github/` or `scripts/`.
+- `.htaccess`, `.htpasswd`, `.user.ini`, and `php.ini` at any depth, and all
+  files under a `cgi-bin` directory at any depth.
+- PHP, CGI, Perl, and SSI files at any depth. The gate recognizes `.php`,
+  `.php0` through `.php9`, `.pht`, `.phtml`, `.phar`, `.cgi`, `.fcgi`,
+  `.pl`, `.plx`, `.ppl`, `.perl`, and `.shtml`. It checks each extension in
+  names such as `script.php.jpg`. Server paths and extensions are classified
+  case-insensitively. Approval still requires the exact path spelling.
+
+Git symlinks (mode `120000`) and submodules (gitlink mode `160000`) are
+forbidden anywhere in the resulting commit tree. Neither approval grants an
+exception. Push and manual runs also check the committed tree. This rule
+allows removing an existing forbidden entry.
+
+Review the Astra record before adding it to the manifest. CI does not
+independently verify Astra's approval.
 
 ### Human setup exception
 
-PR #1 has a one-time bootstrap approval tied to GitHub's numeric repository,
-PR, and author IDs, the original base commit, and an exact CI-only file list.
-It honors the human request to set up CI before an Astra manifest exists.
-
-For future human-initiated setup or approval-manifest maintenance, a repository
-administrator can create or update the Actions repository variable
+For human-initiated setup or approval-manifest maintenance, an authorized
+maintainer can create or update the Actions repository variable
 `ASTRA_HUMAN_SETUP_APPROVALS` after reviewing the proposed files. It is a JSON
 object keyed by PR number. Each record requires the numeric GitHub `author_id`,
 the exact PR `head_sha`, a nonempty `reason`, and the same file lists shown
 above. The source branch must be in this repository and attributed to a GitHub
-user. The admin must verify human initiation before entering the record because
+user. The maintainer must verify human initiation before entering the record because
 GitHub's user type alone cannot distinguish human and automated activity.
 Refresh the approval after head changes and remove it after the setup is done.
-Keep edit access to this variable with trusted administrators.
+GitHub repository variables are not an admin-only approval store. GitHub
+documents that repository collaborators can create them in personal repositories
+and that Write access suffices in organization repositories. Treat the people
+and integrations able to manage these variables as trusted to grant scope
+exceptions. [GitHub variable permissions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-variables#creating-configuration-variables-for-a-repository)
 
 Each exception emits a GitHub warning and still enforces approved file paths.
 Pushes and manual runs emit a warning that PR scope was skipped because they
@@ -93,8 +108,12 @@ do not have PR approval context.
 ## GitHub repository settings
 
 The workflow pins actions to commit SHAs, uses read-only source access, and
-runs the base branch's scope checker once it exists there. CODEOWNERS lists
-the repository owner for all protected paths. These controls still depend on
+runs the base commit's Astra checker on PRs using Python isolated mode
+(`-I`) to exclude local and user site imports and ignore `PYTHON*` environment
+variables. CODEOWNERS lists the repository owner for the protected paths
+using case-sensitive path patterns. CODEOWNERS cannot match Git file modes or
+use bracket expressions to match multiple cases. The Astra checker enforces
+both mixed-case server paths and Git file modes. These controls still depend on
 GitHub enforcing review because a PR can edit its own workflow, and push or
 manual runs cannot enforce PR approval.
 
@@ -113,10 +132,12 @@ manual runs cannot enforce PR approval.
   separately protected repository. A status check name alone cannot
   guarantee that the trusted workflow ran.
 
-GitHub reports `main` as unprotected and returned a plan restriction for the
-private repository's ruleset lookup. Until these settings can be enforced,
-review the diff and approvals manually before merging. CI cannot prevent a
-direct push or a modified workflow from bypassing review.
+GitHub currently reports `main` as protected with a required **Static website
+checks** status, up-to-date branches, and one approving PR review. The reported
+ruleset does not require code-owner approval or approval of the latest push.
+Confirm bypass permissions and enable the additional reviewer requirements as
+appropriate. A PR uses the scope checker from its base commit, so updated path
+and file-mode rules apply to PRs based on a commit that includes them.
 
 ## Validation limits
 

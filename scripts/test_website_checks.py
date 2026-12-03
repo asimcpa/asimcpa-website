@@ -3,6 +3,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -101,8 +102,9 @@ class AstraScopeTest(unittest.TestCase):
         self.git("checkout", "-qb", "task")
         return base
 
-    def merge_pr(self, base):
-        head = self.commit()
+    def merge_pr(self, base, *, head=None):
+        if head is None:
+            head = self.commit()
         self.git("checkout", "-q", "--detach", base)
         self.git("merge", "--no-ff", "--no-edit", head)
         return {"number": 1, "pull_request": {
@@ -181,17 +183,110 @@ class AstraScopeTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must match"):
             check_scope(self.repo, event, json.dumps(stale))
 
-    def test_bootstrap_identity_and_file_scope(self):
+    def test_server_files_at_any_depth_require_explicit_approval(self):
+        paths = {
+            "nested/deep/.htaccess", "nested/.HTACCESS", ".user.ini", "nested/.USER.INI",
+            "index.php", "nested/index.PHP8", "nested/script.php.jpg", "nested/page.phtml",
+            "nested/tool.phar", "nested/tool.CGI", "nested/tool.fcgi",
+        }
+        approved = {"nested/deep/.htaccess", "nested/tool.CGI"}
+        ordinary = {"nested/php.html", "nested/file.phpish", "nested/my.htaccess"}
+        self.task(*(paths | ordinary), approved=sorted(approved))
+        self.commit()
+        base = self.start_pr()
+        for name in paths | ordinary:
+            path = self.repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        self.assertEqual(check_scope(self.repo, self.merge_pr(base)), sorted(paths - approved))
+
+    def test_perl_cgi_and_other_server_paths_require_protected_approval(self):
+        paths = {
+            "script.pl", "nested/script.PLX.txt", "nested/script.ppl", "script.perl",
+            "cgi-bin/no-extension", "nested/deep/cgi-bin/run.py", "nested/CGI-BIN/readme.txt",
+            "nested/php.ini", "nested/.HTPASSWD", "nested/handler.PHT", "nested/error.shtml",
+        }
+        ordinary = {"nested/my-cgi-bin/script.py", "cgi-bin.txt", "nested/script.plain"}
+        approved = ("nested/deep/cgi-bin/run.py",)
+        self.task(*(paths | ordinary), approved=approved)
+        self.commit()
+        base = self.start_pr()
+        for name in paths | ordinary:
+            path = self.repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        self.assertEqual(check_scope(self.repo, self.merge_pr(base)), sorted(paths - set(approved)))
+
+    def test_git_symlink_rejected_even_with_astra_approval(self):
+        self.task("old.html", approved=("old.html",))
+        self.commit()
+        base = self.start_pr()
+        target = self.repo / "old.html"
+        target.unlink()
+        target.symlink_to("missing.html")
+        with self.assertRaisesRegex(ValueError, r"'old.html' \(mode 120000\)"):
+            check_scope(self.repo, self.merge_pr(base))
+
+    def test_gitlink_rejected_even_with_setup_approval(self):
+        base = self.start_pr()
+        path = "vendor/dependency"
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{base},{path}")
+        self.git("commit", "-qm", "Add gitlink fixture")
+        event = self.merge_pr(base, head=self.git("rev-parse", "HEAD"))
+        setup = self.setup_approval(event, path, approved=(path,))
+        with self.assertRaisesRegex(ValueError, r"'vendor/dependency' \(mode 160000\)"):
+            check_scope(self.repo, event, setup)
+
+    def test_deleting_a_symlink_is_allowed(self):
+        self.task("link")
+        (self.repo / "link").symlink_to("old.html")
+        self.commit()
+        base = self.start_pr()
+        (self.repo / "link").unlink()
+        self.assertEqual(check_scope(self.repo, self.merge_pr(base)), [])
+
+    def test_manual_run_rejects_a_committed_symlink(self):
+        (self.repo / "link").symlink_to("old.html")
+        self.commit()
+        checker = Path(__file__).with_name("check_astra_scope.py").resolve()
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", checker], cwd=self.repo,
+            env={**os.environ, "GITHUB_EVENT_NAME": "workflow_dispatch"},
+            capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("'link' (mode 120000)", result.stderr)
+
+    def test_renaming_sensitive_file_requires_approval_for_original_path(self):
+        old = self.repo / "nested" / ".htaccess"
+        old.parent.mkdir()
+        old.touch()
+        self.task("nested/.htaccess", "renamed.txt")
+        self.commit()
+        base = self.start_pr()
+        old.rename(self.repo / "renamed.txt")
+        self.assertEqual(check_scope(self.repo, self.merge_pr(base)), ["nested/.htaccess"])
+
+    def test_pr_one_has_no_bootstrap_exception(self):
         base = self.start_pr()
         (self.repo / "README.md").touch()
-        (self.repo / ".htaccess").touch()
         event = self.merge_pr(base)
-        with patch("check_astra_scope.BOOTSTRAP", (22, 1, 33, base)):
-            with patch.dict(os.environ, {"GITHUB_ACTIONS": "false"}), contextlib.redirect_stderr(io.StringIO()):
-                self.assertEqual(check_scope(self.repo, event), [".htaccess"])
-            with patch.dict(event, {"number": 2}):
-                with self.assertRaisesRegex(ValueError, "No validated Astra task"):
-                    check_scope(self.repo, event)
+        with self.assertRaisesRegex(ValueError, "No validated Astra task"):
+            check_scope(self.repo, event)
+
+    def test_isolated_checker_ignores_local_imports_and_pythonpath(self):
+        (self.repo / "json.py").write_text("raise RuntimeError('shadowed standard library')")
+        script = Path(__file__).with_name("check_astra_scope.py")
+        checker = self.repo / script.name
+        checker.write_bytes(script.read_bytes())
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", checker],
+            cwd=self.repo,
+            env={**os.environ, "PYTHONPATH": str(self.repo), "GITHUB_EVENT_NAME": "push",
+                 "GITHUB_ACTIONS": "true"},
+            capture_output=True, text=True, check=True,
+        )
+        self.assertIn("::warning title=Astra file scope::PR file scope check skipped", result.stdout)
 
     def test_outdated_branch_is_scoped_against_current_merge_base_parent(self):
         old = self.git("rev-parse", "HEAD")

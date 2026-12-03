@@ -32,14 +32,11 @@ jobs:
           ASTRA_HUMAN_SETUP_APPROVALS: ${{ vars.ASTRA_HUMAN_SETUP_APPROVALS }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            git cat-file -e "${PR_BASE_SHA}^{commit}"
-            if git cat-file -e "${PR_BASE_SHA}:scripts/check_astra_scope.py" 2>/dev/null; then
-              git show "${PR_BASE_SHA}:scripts/check_astra_scope.py" > "$RUNNER_TEMP/check_astra_scope.py"
-              python3 -B "$RUNNER_TEMP/check_astra_scope.py"
-              exit
-            fi
+            git show "${PR_BASE_SHA}:scripts/check_astra_scope.py" > "$RUNNER_TEMP/check_astra_scope.py"
+            python3 -I -B "$RUNNER_TEMP/check_astra_scope.py"
+          else
+            python3 -I -B scripts/check_astra_scope.py
           fi
-          python3 -B scripts/check_astra_scope.py
       - name: Run regression tests
         run: python3 -B -m unittest discover -s scripts -p 'test_*.py'
       - name: Check website source
