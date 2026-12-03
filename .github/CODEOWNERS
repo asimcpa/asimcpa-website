@@ -1,0 +1,7 @@
+# Enable required code-owner reviews in the main branch ruleset.
+/.github/ @asimcpa
+/scripts/ @asimcpa
+/AGENTS.md @asimcpa
+/.htaccess @asimcpa
+/robots.txt @asimcpa
+/sitemap.xml @asimcpa
