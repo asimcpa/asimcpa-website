@@ -1,1 +1,9 @@
-{}
+{
+  "5": {
+    "task_id": "AST-20261214-01",
+    "allowed_files": [
+      "index.html"
+    ],
+    "approved_protected_files": []
+  }
+}
