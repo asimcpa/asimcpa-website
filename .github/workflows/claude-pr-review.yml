@@ -1,0 +1,60 @@
+name: Claude PR Review
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: read
+  id-token: write
+
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: Claude review (advisory)
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == 'asimcpa'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check Anthropic authentication
+        id: auth
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [[ -n "$ANTHROPIC_API_KEY" ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Claude review inactive. Install the Claude GitHub App and configure ANTHROPIC_API_KEY."
+          fi
+
+      - name: Independent review
+        if: steps.auth.outputs.ready == 'true'
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            Review pull request #${{ github.event.pull_request.number }} in ${{ github.repository }}.
+            Compare the pull request to main. Review only; do not edit files,
+            push commits, open PRs, merge, or deploy.
+            Check the diff for HTML/JavaScript regressions, broken links,
+            metadata/canonical errors, JSON-LD problems, accessibility,
+            secret exposure, and scope violations.
+            Check SEO/AEO/GEO changes against the PR task. Flag unverified
+            accounting or tax claims for human review, not automatic approval.
+            Post specific findings with filenames and suggested fixes.
+            Summarize as PASS or CHANGES_REQUIRED. PASS is advisory only.
+          claude_args: |
+            --max-turns 8
+
+# This review does not satisfy GitHub's required human PR approval.
+# No automatic Codex reruns, merge, or HostPapa deployment in this phase.
